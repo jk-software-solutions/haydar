@@ -705,3 +705,41 @@ export async function assignShiftAction(
     success: true,
   };
 }
+
+export async function changeEmployeeShiftAction(
+  locale: string,
+  assignmentId: string,
+  _state: OrganizationActionState,
+  formData: FormData,
+): Promise<OrganizationActionState> {
+  const session = await getWebSession();
+  if (!session || !session.roles.some((role) => ["OWNER", "MANAGER", "HR_OFFICER"].includes(role))) {
+    return { message: locale === "ar" ? "ليس لديك صلاحية." : "Permission denied." };
+  }
+  const shiftId = String(formData.get("shift_id") ?? "");
+  const effectiveFrom = String(formData.get("effective_from") ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(shiftId) || !/^\d{4}-\d{2}-\d{2}$/.test(effectiveFrom)) {
+    return { message: locale === "ar" ? "اختر الوردية وتاريخ السريان." : "Choose a shift and effective date." };
+  }
+  const response = await authorizedApiFetch(`/shifts/assignments/${assignmentId}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ shift_id: shiftId, effective_from: effectiveFrom }),
+  });
+  if (!response.ok) {
+    const problem = await response.json().catch(() => ({})) as { code?: string; detail?: string };
+    const arabicErrors: Record<string, string> = {
+      shift_assignment_change_date_invalid: "اختر تاريخ اليوم أو تاريخًا مستقبليًا ضمن فترة التعيين الحالي. التعيين المستقبلي يُغيّر من تاريخ بدايته.",
+      shift_assignment_overlap: "توجد وردية أخرى تتداخل مع فترة التغيير.",
+      shift_assignment_unchanged: "الموظف معيّن بالفعل لهذه الوردية.",
+      shift_assignment_not_found: "لم يعد تعيين الوردية الحالي متاحًا. حدّث الصفحة وحاول مرة أخرى.",
+      shift_assignment_dates_invalid: "الوردية الجديدة لا تغطي كامل الفترة المتبقية للتعيين.",
+      shift_not_found: "الوردية المختارة غير نشطة أو غير موجودة.",
+    };
+    return { message: locale === "ar"
+      ? arabicErrors[problem.code ?? ""] ?? "تعذر تغيير وردية الموظف."
+      : problem.detail ?? "Could not change the employee shift." };
+  }
+  revalidatePath(`/${locale}/company`);
+  return { message: locale === "ar" ? "تم تغيير الوردية مع الاحتفاظ بسجل الفترة السابقة." : "Shift changed; previous assignment history was kept.", success: true };
+}

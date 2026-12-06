@@ -5,6 +5,7 @@ import { useActionState } from "react";
 import {
   assignEmployeeToBranchAction,
   assignShiftAction,
+  changeEmployeeShiftAction,
   deactivateEmployeeAction,
   updateEmployeeAction,
   updateEmployeeStatusAction,
@@ -37,23 +38,64 @@ const initialState: OrganizationActionState = { message: "" };
 type AssignmentBranch = { id: string; code: string; name: string };
 type AssignmentShift = { id: string; code: string; name: string; start_time: string; end_time: string };
 
+function ShiftChangeForm({
+  assignment, shifts, locale, today,
+}: {
+  assignment: ShiftAssignment;
+  shifts: AssignmentShift[];
+  locale: string;
+  today: string;
+}) {
+  const ar = locale === "ar";
+  const future = assignment.effective_from > today;
+  const alternativeShifts = shifts.filter((shift) => shift.id !== assignment.shift_id);
+  const [state, formAction, pending] = useActionState(
+    changeEmployeeShiftAction.bind(null, locale, assignment.id), initialState,
+  );
+  return (
+    <form action={formAction} className="portal-form employee-form">
+      <strong>{future ? (ar ? "وردية مستقبلية" : "Future shift") : (ar ? "الوردية الحالية" : "Current shift")}: {assignment.shift_name} · {assignment.effective_from}{assignment.effective_to ? ` → ${assignment.effective_to}` : ""}</strong>
+      <label>{ar ? "الوردية الجديدة" : "New shift"}
+        <select name="shift_id" required defaultValue="" disabled={alternativeShifts.length === 0}>
+          <option value="">{ar ? "اختر الوردية الجديدة" : "Select the new shift"}</option>
+          {alternativeShifts.map((shift) => (
+            <option key={shift.id} value={shift.id}>{shift.name} · {shift.code} · {shift.start_time.slice(0, 5)}-{shift.end_time.slice(0, 5)}</option>
+          ))}
+        </select>
+      </label>
+      <label>{ar ? "تاريخ سريان التغيير" : "Change effective date"}
+        <input name="effective_from" type="date" required
+          defaultValue={future ? assignment.effective_from : today}
+          min={future ? assignment.effective_from : today}
+          max={future ? assignment.effective_from : assignment.effective_to ?? undefined} />
+      </label>
+      <small>{ar
+        ? future ? "سيُستبدل التعيين المستقبلي قبل بدايته." : "ستبقى الوردية السابقة محفوظة حتى اليوم السابق لتاريخ التغيير."
+        : future ? "The future assignment will be replaced before it begins." : "The previous shift stays in history until the day before the change."}</small>
+      <button type="submit" disabled={pending || alternativeShifts.length === 0}>{pending ? (ar ? "جارٍ الحفظ..." : "Saving...") : (ar ? "تغيير الوردية" : "Change shift")}</button>
+      <p className={state.success ? "form-success" : "form-error"} aria-live="polite">{state.message}</p>
+    </form>
+  );
+}
+
 export function EmployeeForm({
   employee,
   locale,
   branches = [],
   shifts = [],
   currentBranchAssignment = null,
-  currentShiftAssignment = null,
+  editableShiftAssignments = [],
+  today,
 }: {
   employee: EditableEmployee;
   locale: string;
   branches?: AssignmentBranch[];
   shifts?: AssignmentShift[];
   currentBranchAssignment?: BranchAssignment | null;
-  currentShiftAssignment?: ShiftAssignment | null;
+  editableShiftAssignments?: ShiftAssignment[];
+  today: string;
 }) {
   const ar = locale === "ar";
-  const today = new Date().toISOString().slice(0, 10);
   const action = updateEmployeeAction.bind(null, locale, employee.membership_id);
   const [state, formAction, pending] = useActionState(action, initialState);
   const statusAction = updateEmployeeStatusAction.bind(null, locale, employee.membership_id);
@@ -64,6 +106,7 @@ export function EmployeeForm({
   const [branchState, branchFormAction, branchPending] = useActionState(branchAction, initialState);
   const shiftAction = assignShiftAction.bind(null, locale);
   const [shiftState, shiftFormAction, shiftPending] = useActionState(shiftAction, initialState);
+  const currentShiftAssignment = editableShiftAssignments.find((assignment) => assignment.effective_from <= today) ?? editableShiftAssignments[0] ?? null;
   const deleteAction = deactivateEmployeeAction.bind(null, locale, employee.membership_id, employee.membership_version);
   const canAssign = employee.role_code !== "OWNER" && employee.membership_status === "active";
   return (
@@ -113,7 +156,7 @@ export function EmployeeForm({
                 : ar ? "لا يوجد فرع حالي." : "No current branch."}
               {" · "}
               {currentShiftAssignment
-                ? `${ar ? "الوردية الحالية" : "Current shift"}: ${currentShiftAssignment.shift_name}`
+                ? `${currentShiftAssignment.effective_from > today ? (ar ? "الوردية القادمة" : "Upcoming shift") : (ar ? "الوردية الحالية" : "Current shift")}: ${currentShiftAssignment.shift_name}`
                 : ar ? "لا توجد وردية مباشرة للموظف." : "No direct employee shift."}
             </p>
           </div>
@@ -137,7 +180,7 @@ export function EmployeeForm({
             </button>
             <p className={branchState.success ? "form-success" : "form-error"} aria-live="polite">{branchState.message}</p>
           </form>
-          <form action={shiftFormAction} className="portal-form employee-form">
+          {editableShiftAssignments.length === 0 && <form action={shiftFormAction} className="portal-form employee-form">
             <input type="hidden" name="target_type" value="employee" />
             <input type="hidden" name="membership_id" value={employee.membership_id} />
             <label>
@@ -157,7 +200,10 @@ export function EmployeeForm({
               {shiftPending ? (ar ? "جارٍ التعيين..." : "Assigning...") : (ar ? "تعيين الوردية" : "Assign shift")}
             </button>
             <p className={shiftState.success ? "form-success" : "form-error"} aria-live="polite">{shiftState.message}</p>
-          </form>
+          </form>}
+          {editableShiftAssignments.map((assignment) => (
+            <ShiftChangeForm key={assignment.id} assignment={assignment} shifts={shifts} locale={locale} today={today} />
+          ))}
         </section>
       )}
       {employee.role_code !== "OWNER" && employee.membership_status !== "inactive" && (

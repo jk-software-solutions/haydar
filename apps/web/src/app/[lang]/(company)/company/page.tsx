@@ -378,11 +378,19 @@ export default async function CompanyPortal({
         )
       : [];
   const assignmentsByMember = Object.fromEntries(assignmentEntries);
-  const currentShiftByMember = new Map(
-    shiftAssignments
-      .filter((assignment) => assignment.membership_id && assignment.effective_to === null)
-      .map((assignment) => [assignment.membership_id!, assignment]),
-  );
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date());
+  const editableShiftsByMember = new Map<string, ShiftAssignment[]>();
+  for (const assignment of shiftAssignments) {
+    if (!assignment.membership_id || (assignment.effective_to && assignment.effective_to < today)) continue;
+    const entries = editableShiftsByMember.get(assignment.membership_id) ?? [];
+    entries.push(assignment);
+    editableShiftsByMember.set(assignment.membership_id, entries);
+  }
+  for (const entries of editableShiftsByMember.values()) {
+    entries.sort((a, b) => a.effective_from.localeCompare(b.effective_from));
+  }
   const signOut = logoutAction.bind(null, lang);
   const otherLang = ar ? "en" : "ar";
   const isPlatformAdmin = platformDashboardResponse?.ok === true;
@@ -458,7 +466,8 @@ export default async function CompanyPortal({
                       branches={branchPayload.items}
                       shifts={shiftPayload.items}
                       currentBranchAssignment={(assignmentsByMember[employee.membership_id] ?? []).find((assignment) => assignment.effective_to === null) ?? null}
-                      currentShiftAssignment={currentShiftByMember.get(employee.membership_id) ?? null}
+                      editableShiftAssignments={editableShiftsByMember.get(employee.membership_id) ?? []}
+                      today={today}
                     />
                     {canManageSettings && employee.role_code !== "OWNER" && accessByMember.has(employee.membership_id) && (
                       <MemberAccessForm

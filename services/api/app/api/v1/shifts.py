@@ -1,6 +1,7 @@
 from datetime import date, datetime, time
 from typing import Annotated, Any, Self
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -8,6 +9,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.auth import CurrentAuthSession
+from app.api.v1.shift_assignment_change import plan_shift_change
 from app.core.authorization import (
     Permission,
     require_branch_scope,
@@ -16,6 +18,7 @@ from app.core.authorization import (
     require_unrestricted_scope,
     tenant_context,
 )
+from app.core.config import get_settings
 from app.core.errors import ProblemError
 from app.db.session import get_session
 from app.models.devices import AuditLog
@@ -154,6 +157,13 @@ class CreateShiftAssignmentRequest(BaseModel):
         if self.effective_to is not None and self.effective_to < self.effective_from:
             raise ValueError("effective_to must not precede effective_from")
         return self
+
+
+class ChangeEmployeeShiftAssignmentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    shift_id: UUID
+    effective_from: date
 
 
 class ShiftAssignmentResponse(BaseModel):
@@ -365,6 +375,131 @@ async def list_shift_assignments(
         )
     ).all()
     return [assignment_response(*row) for row in rows]
+
+
+@router.patch("/assignments/{assignment_id}", response_model=ShiftAssignmentResponse)
+async def change_employee_shift_assignment(
+    assignment_id: UUID,
+    payload: ChangeEmployeeShiftAssignmentRequest,
+    auth_session: CurrentAuthSession,
+    session: DatabaseSession,
+) -> ShiftAssignmentResponse:
+    context = tenant_context(auth_session)
+    await require_permission(session, context, Permission.SHIFTS_MANAGE)
+    assignment = await session.scalar(
+        select(ShiftAssignment)
+        .where(
+            ShiftAssignment.company_id == context.company_id,
+            ShiftAssignment.id == assignment_id,
+        )
+        .with_for_update()
+    )
+    if assignment is None or assignment.membership_id is None:
+        raise ProblemError(
+            status=status.HTTP_404_NOT_FOUND,
+            code="shift_assignment_not_found",
+            title="Shift assignment not found",
+            detail="The employee shift assignment does not exist in the current company.",
+        )
+    await require_membership_scope(session, context, assignment.membership_id)
+    today = datetime.now(ZoneInfo(get_settings().default_timezone)).date()
+    try:
+        previous_end = plan_shift_change(
+            assignment.effective_from, assignment.effective_to, payload.effective_from, today
+        )
+    except ValueError as exc:
+        raise ProblemError(
+            status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            code="shift_assignment_change_date_invalid",
+            title="Shift change date is invalid",
+            detail=str(exc),
+        ) from exc
+    if assignment.shift_id == payload.shift_id:
+        raise ProblemError(
+            status=status.HTTP_409_CONFLICT,
+            code="shift_assignment_unchanged",
+            title="Shift is unchanged",
+            detail="The employee is already assigned to this shift.",
+        )
+    shift = await session.scalar(
+        select(Shift).where(
+            Shift.company_id == context.company_id,
+            Shift.id == payload.shift_id,
+            Shift.is_active.is_(True),
+        )
+    )
+    if shift is None:
+        raise ProblemError(
+            status=status.HTTP_404_NOT_FOUND,
+            code="shift_not_found",
+            title="Shift not found",
+            detail="The new shift is not active in the current company.",
+        )
+    if shift.effective_from > payload.effective_from or (
+        shift.effective_to is not None
+        and (assignment.effective_to is None or shift.effective_to < assignment.effective_to)
+    ):
+        raise ProblemError(
+            status=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            code="shift_assignment_dates_invalid",
+            title="Assignment dates are invalid",
+            detail="The new shift must cover the remaining assignment period.",
+        )
+    overlap = await session.scalar(
+        select(ShiftAssignment.id).where(
+            ShiftAssignment.company_id == context.company_id,
+            ShiftAssignment.membership_id == assignment.membership_id,
+            ShiftAssignment.id != assignment.id,
+            ShiftAssignment.effective_from <= (assignment.effective_to or date.max),
+            or_(
+                ShiftAssignment.effective_to.is_(None),
+                ShiftAssignment.effective_to >= payload.effective_from,
+            ),
+        )
+    )
+    if overlap is not None:
+        raise ProblemError(
+            status=status.HTTP_409_CONFLICT,
+            code="shift_assignment_overlap",
+            title="Shift assignment overlaps",
+            detail="Another employee shift overlaps the requested period.",
+        )
+    previous_shift_id = assignment.shift_id
+    if previous_end is None:
+        assignment.shift_id = shift.id
+        assignment.assigned_by_membership_id = context.membership.id
+        changed = assignment
+    else:
+        original_end = assignment.effective_to
+        assignment.effective_to = previous_end
+        changed = ShiftAssignment(
+            company_id=context.company_id,
+            shift_id=shift.id,
+            membership_id=assignment.membership_id,
+            assigned_by_membership_id=context.membership.id,
+            effective_from=payload.effective_from,
+            effective_to=original_end,
+        )
+        session.add(changed)
+    await session.flush()
+    session.add(
+        AuditLog(
+            company_id=context.company_id,
+            actor_membership_id=context.membership.id,
+            action="shift.assignment.changed",
+            target_type="shift_assignment",
+            target_id=changed.id,
+            details={
+                "previous_assignment_id": str(assignment.id),
+                "previous_shift_id": str(previous_shift_id),
+                "new_shift_id": str(shift.id),
+                "effective_from": payload.effective_from.isoformat(),
+            },
+        )
+    )
+    await session.commit()
+    await session.refresh(changed)
+    return assignment_response(changed, shift)
 
 
 @router.post("/assignments", response_model=ShiftAssignmentResponse, status_code=201)

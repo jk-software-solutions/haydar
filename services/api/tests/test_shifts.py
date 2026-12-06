@@ -1,3 +1,6 @@
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
 import httpx
 
 
@@ -55,6 +58,89 @@ def shift_payload(code: str, start: str, end: str) -> dict[str, object]:
         "effective_to": "2026-12-31",
         "recurrence": {"frequency": "weekly"},
     }
+
+
+async def test_change_employee_shift_preserves_past_and_replaces_future(
+    db_client: httpx.AsyncClient,
+) -> None:
+    owner = await register_company(db_client, "Shift Change", "shift-change@example.com")
+    other_owner = await register_company(
+        db_client, "Other Shift Company", "other-shift@example.com"
+    )
+    employee = await invite_employee(db_client, owner)
+    today = datetime.now(ZoneInfo("Asia/Riyadh")).date()
+    yesterday = today - timedelta(days=1)
+    start = today - timedelta(days=10)
+    first_end = today + timedelta(days=5)
+    first = await db_client.post(
+        "/api/v1/shifts", headers=headers(owner),
+        json={**shift_payload("FIRST", "08:00:00", "16:00:00"),
+              "effective_from": (today - timedelta(days=30)).isoformat(), "effective_to": None},
+    )
+    second = await db_client.post(
+        "/api/v1/shifts", headers=headers(owner),
+        json={**shift_payload("SECOND", "09:00:00", "17:00:00"),
+              "effective_from": (today - timedelta(days=30)).isoformat(), "effective_to": None},
+    )
+    assert first.status_code == second.status_code == 201
+    assignment = await db_client.post(
+        "/api/v1/shifts/assignments", headers=headers(owner),
+        json={"shift_id": first.json()["id"],
+              "membership_id": employee["session"]["membership_id"],
+              "effective_from": start.isoformat(), "effective_to": first_end.isoformat()},
+    )
+    assert assignment.status_code == 201
+    assignment_id = assignment.json()["id"]
+    path = f"/api/v1/shifts/assignments/{assignment_id}"
+    denied = await db_client.patch(
+        path, headers=headers(other_owner),
+        json={"shift_id": second.json()["id"], "effective_from": today.isoformat()},
+    )
+    assert denied.status_code == 404
+    changed = await db_client.patch(
+        path, headers=headers(owner),
+        json={"shift_id": second.json()["id"], "effective_from": today.isoformat()},
+    )
+    assert changed.status_code == 200
+    assert changed.json()["effective_from"] == today.isoformat()
+    assert changed.json()["shift_id"] == second.json()["id"]
+    history = await db_client.get(
+        "/api/v1/shifts/assignments", headers=headers(owner),
+        params={"membership_id": employee["session"]["membership_id"]},
+    )
+    assert history.status_code == 200
+    assert [(item["effective_from"], item["effective_to"], item["shift_id"])
+            for item in history.json()] == [
+        (today.isoformat(), first_end.isoformat(), second.json()["id"]),
+        (start.isoformat(), yesterday.isoformat(), first.json()["id"]),
+    ]
+    historical = await db_client.patch(
+        path, headers=headers(owner),
+        json={"shift_id": second.json()["id"], "effective_from": today.isoformat()},
+    )
+    assert historical.status_code == 422
+    future_start = first_end + timedelta(days=1)
+    future_assignment = await db_client.post(
+        "/api/v1/shifts/assignments", headers=headers(owner),
+        json={"shift_id": first.json()["id"],
+              "membership_id": employee["session"]["membership_id"],
+              "effective_from": future_start.isoformat()},
+    )
+    assert future_assignment.status_code == 201
+    future_id = future_assignment.json()["id"]
+    future_change = await db_client.patch(
+        f"/api/v1/shifts/assignments/{future_id}", headers=headers(owner),
+        json={"shift_id": second.json()["id"], "effective_from": future_start.isoformat()},
+    )
+    assert future_change.status_code == 200
+    assert future_change.json()["id"] == future_id
+    assert future_change.json()["shift_id"] == second.json()["id"]
+    wrong_future_date = await db_client.patch(
+        f"/api/v1/shifts/assignments/{future_id}", headers=headers(owner),
+        json={"shift_id": first.json()["id"],
+              "effective_from": (future_start + timedelta(days=1)).isoformat()},
+    )
+    assert wrong_future_date.status_code == 422
 
 
 async def test_overnight_shift_assignment_conflicts_and_tenant_isolation(
