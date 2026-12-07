@@ -7,7 +7,7 @@ const apiBaseUrl = String.fromEnvironment(
   'API_BASE_URL',
   // Production is the safe default for installed APKs. Local development can
   // still override it with --dart-define=API_BASE_URL=...
-  defaultValue: 'https://2-28-31-153.sslip.io/api/v1',
+  defaultValue: 'https://2-28-117-68.sslip.io/api/v1',
 );
 
 final dioProvider = Provider<Dio>((ref) {

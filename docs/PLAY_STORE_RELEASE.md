@@ -5,7 +5,7 @@
 - Package: `com.jawadsites.haydar`
 - Version: `1.0.1` (version code `2`)
 - Upload file: `apps/mobile/build/app/outputs/bundle/release/app-release.aab`
-- API endpoint compiled into this release: `https://2-28-31-153.sslip.io/api/v1`
+- API endpoint compiled into this release: `https://2-28-117-68.sslip.io/api/v1`
 
 The release is signed with the existing upload keystore configured by the
 ignored local file `apps/mobile/android/key.properties`. Never commit that
