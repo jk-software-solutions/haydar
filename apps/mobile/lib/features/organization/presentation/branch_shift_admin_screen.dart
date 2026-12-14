@@ -130,6 +130,59 @@ class _BranchShiftAdminScreenState
     }
   }
 
+  Future<void> _addBranch() async {
+    if (!widget.canManageBranches) return;
+    final result = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (context) => const _BranchDialog(),
+    );
+    if (result == null || !mounted) return;
+    try {
+      final api = ref.read(organizationAdminApiProvider);
+      await api.createBranch(
+        widget.session,
+        code: result['code']!,
+        name: result['name']!,
+        fullAddress: result['address']!,
+        saudiShortAddress: result['shortAddress'],
+        latitude: double.parse(result['latitude']!),
+        longitude: double.parse(result['longitude']!),
+        geofenceRadiusM: int.parse(result['radius']!),
+      );
+      await _load();
+    } on Object catch (error) {
+      if (mounted) _showError(error);
+    }
+  }
+
+  Future<void> _addShift() async {
+    if (!widget.canManageBranches) return;
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (context) => const _ShiftDialog(),
+    );
+    if (result == null || !mounted) return;
+    try {
+      await ref.read(organizationAdminApiProvider).createShift(
+        widget.session,
+        code: result['code'] as String,
+        name: result['name'] as String,
+        startTime: result['startTime'] as String,
+        endTime: result['endTime'] as String,
+        effectiveFrom: result['effectiveFrom'] as DateTime,
+        workingDays: <int>[0, 1, 2, 3, 4, 5, 6],
+      );
+      await _load();
+    } on Object catch (error) {
+      if (mounted) _showError(error);
+    }
+  }
+
+  void _showError(Object error) {
+    final detail = error is DioException ? _problemDetail(error) : '$error';
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(detail)));
+  }
+
   Future<void> _addWifiNetwork(AdminBranch branch) async {
     if (!widget.canManageBranches || _wifiBusyBranchId != null) return;
     List<WifiSnapshot> networks;
@@ -297,6 +350,8 @@ class _BranchShiftAdminScreenState
                       (branch) => _selectedBranches.contains(branch.id),
                     ),
                   ),
+                  canManage: widget.canManageBranches,
+                  onAdd: _addBranch,
                 ),
                 _ShiftList(
                   shifts: _shifts!,
@@ -314,6 +369,8 @@ class _BranchShiftAdminScreenState
                       (shift) => _selectedShifts.contains(shift.id),
                     ),
                   ),
+                  canManage: widget.canManageBranches,
+                  onAdd: _addShift,
                 ),
                 _WifiList(
                   branches: _branches!,
@@ -338,6 +395,8 @@ class _BranchList extends StatelessWidget {
     required this.onChanged,
     required this.onDeleteOne,
     required this.onDeleteSelected,
+    required this.canManage,
+    required this.onAdd,
   });
 
   final List<AdminBranch> branches;
@@ -347,6 +406,8 @@ class _BranchList extends StatelessWidget {
   final void Function(String id, bool selected) onChanged;
   final void Function(AdminBranch branch) onDeleteOne;
   final VoidCallback onDeleteSelected;
+  final bool canManage;
+  final VoidCallback onAdd;
 
   @override
   Widget build(BuildContext context) => ListView(
@@ -358,6 +419,15 @@ class _BranchList extends StatelessWidget {
         ar: ar,
         onPressed: onDeleteSelected,
       ),
+      if (canManage)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: FilledButton.icon(
+            onPressed: deleting ? null : onAdd,
+            icon: const Icon(Icons.add_business_outlined),
+            label: Text(ar ? 'إضافة فرع' : 'Add branch'),
+          ),
+        ),
       if (branches.isEmpty)
         _EmptyCard(text: ar ? 'لا توجد فروع نشطة.' : 'No active branches.'),
       for (final branch in branches)
@@ -392,6 +462,8 @@ class _ShiftList extends StatelessWidget {
     required this.onChanged,
     required this.onDeleteOne,
     required this.onDeleteSelected,
+    required this.canManage,
+    required this.onAdd,
   });
 
   final List<AdminShift> shifts;
@@ -401,6 +473,8 @@ class _ShiftList extends StatelessWidget {
   final void Function(String id, bool selected) onChanged;
   final void Function(AdminShift shift) onDeleteOne;
   final VoidCallback onDeleteSelected;
+  final bool canManage;
+  final VoidCallback onAdd;
 
   @override
   Widget build(BuildContext context) => ListView(
@@ -412,6 +486,15 @@ class _ShiftList extends StatelessWidget {
         ar: ar,
         onPressed: onDeleteSelected,
       ),
+      if (canManage)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: FilledButton.icon(
+            onPressed: deleting ? null : onAdd,
+            icon: const Icon(Icons.add_alarm_outlined),
+            label: Text(ar ? 'إضافة وردية' : 'Add shift'),
+          ),
+        ),
       if (shifts.isEmpty)
         _EmptyCard(text: ar ? 'لا توجد ورديات نشطة.' : 'No active shifts.'),
       for (final shift in shifts)
@@ -570,6 +653,205 @@ class _EmptyCard extends StatelessWidget {
     child: Padding(padding: const EdgeInsets.all(20), child: Text(text)),
   );
 }
+
+class _BranchDialog extends StatefulWidget {
+  const _BranchDialog();
+
+  @override
+  State<_BranchDialog> createState() => _BranchDialogState();
+}
+
+class _BranchDialogState extends State<_BranchDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _code = TextEditingController();
+  final _name = TextEditingController();
+  final _address = TextEditingController();
+  final _shortAddress = TextEditingController();
+  final _latitude = TextEditingController();
+  final _longitude = TextEditingController();
+  final _radius = TextEditingController(text: '100');
+
+  @override
+  void dispose() {
+    for (final controller in <TextEditingController>[
+      _code,
+      _name,
+      _address,
+      _shortAddress,
+      _latitude,
+      _longitude,
+      _radius,
+    ]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('إضافة فرع'),
+    content: SizedBox(
+      width: 420,
+      child: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              _field(_code, 'رمز الفرع'),
+              _field(_name, 'اسم الفرع'),
+              _field(_address, 'العنوان الكامل'),
+              _field(_shortAddress, 'العنوان المختصر (اختياري)'),
+              _field(_latitude, 'خط العرض', numeric: true),
+              _field(_longitude, 'خط الطول', numeric: true),
+              _field(_radius, 'نطاق الحضور بالمتر', numeric: true),
+            ],
+          ),
+        ),
+      ),
+    ),
+    actions: <Widget>[
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
+      FilledButton(
+        onPressed: () {
+          if (!(_formKey.currentState?.validate() ?? false)) return;
+          Navigator.pop(context, <String, String>{
+            'code': _code.text,
+            'name': _name.text,
+            'address': _address.text,
+            'shortAddress': _shortAddress.text,
+            'latitude': _latitude.text,
+            'longitude': _longitude.text,
+            'radius': _radius.text,
+          });
+        },
+        child: const Text('حفظ'),
+      ),
+    ],
+  );
+
+  Widget _field(TextEditingController controller, String label, {bool numeric = false}) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: TextFormField(
+          controller: controller,
+          keyboardType: numeric ? const TextInputType.numberWithOptions(decimal: true) : null,
+          decoration: InputDecoration(labelText: label),
+          validator: (value) => value == null || value.trim().isEmpty ? 'مطلوب' : null,
+        ),
+      );
+}
+
+class _ShiftDialog extends StatefulWidget {
+  const _ShiftDialog();
+
+  @override
+  State<_ShiftDialog> createState() => _ShiftDialogState();
+}
+
+class _ShiftDialogState extends State<_ShiftDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _code = TextEditingController();
+  final _name = TextEditingController();
+  TimeOfDay? _start;
+  TimeOfDay? _end;
+  DateTime _effectiveFrom = DateTime.now();
+
+  @override
+  void dispose() {
+    _code.dispose();
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickTime(bool start) async {
+    try {
+      final selected = await showTimePicker(
+        context: context,
+        initialTime: start ? (_start ?? TimeOfDay.now()) : (_end ?? TimeOfDay.now()),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: false),
+          child: child ?? const SizedBox.shrink(),
+        ),
+      );
+      if (!mounted || selected == null) return;
+      setState(() => start ? _start = selected : _end = selected);
+    } on Object catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر فتح اختيار الوقت. أدخل الوقت من إعدادات الجهاز ثم أعد المحاولة.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _pickDate() async {
+    final selected = await showDatePicker(
+      context: context,
+      firstDate: DateTime.now().subtract(const Duration(days: 1)),
+      lastDate: DateTime.now().add(const Duration(days: 3650)),
+      initialDate: _effectiveFrom,
+    );
+    if (mounted && selected != null) setState(() => _effectiveFrom = selected);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('إضافة وردية'),
+    content: Form(
+      key: _formKey,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          TextFormField(controller: _code, decoration: const InputDecoration(labelText: 'رمز الوردية'), validator: _required),
+          TextFormField(controller: _name, decoration: const InputDecoration(labelText: 'اسم الوردية'), validator: _required),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(_start == null ? 'وقت البداية' : 'البداية: ${_time(_start!)}'),
+            trailing: const Icon(Icons.schedule),
+            onTap: () => _pickTime(true),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(_end == null ? 'وقت النهاية' : 'النهاية: ${_time(_end!)}'),
+            trailing: const Icon(Icons.schedule),
+            onTap: () => _pickTime(false),
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('سارية من: ${_effectiveFrom.year}/${_effectiveFrom.month}/${_effectiveFrom.day}'),
+            trailing: const Icon(Icons.calendar_today_outlined),
+            onTap: _pickDate,
+          ),
+        ],
+      ),
+    ),
+    actions: <Widget>[
+      TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
+      FilledButton(
+        onPressed: () {
+          if (!(_formKey.currentState?.validate() ?? false) || _start == null || _end == null) {
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('اختر وقت البداية والنهاية.')));
+            return;
+          }
+          Navigator.pop(context, <String, dynamic>{
+            'code': _code.text,
+            'name': _name.text,
+            'startTime': _time(_start!),
+            'endTime': _time(_end!),
+            'effectiveFrom': _effectiveFrom,
+          });
+        },
+        child: const Text('حفظ'),
+      ),
+    ],
+  );
+
+  String _time(TimeOfDay value) =>
+      '${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}:00';
+}
+
+String? _required(String? value) => value == null || value.trim().isEmpty ? 'مطلوب' : null;
 
 String _shiftSubtitle(AdminShift shift, bool ar) {
   final periods = shift.periods.isEmpty

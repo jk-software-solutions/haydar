@@ -136,6 +136,38 @@ class OrganizationAdminApi {
     ).map(AdminBranch.fromJson).toList(growable: false);
   }
 
+  Future<AdminBranch> createBranch(
+    AuthSession session, {
+    required String code,
+    required String name,
+    required String fullAddress,
+    String? saudiShortAddress,
+    required double latitude,
+    required double longitude,
+    int geofenceRadiusM = 100,
+    String timezone = 'Asia/Riyadh',
+  }) async {
+    final response = await dio.post<Map<String, dynamic>>(
+      '/branches',
+      options: _options(session),
+      data: <String, dynamic>{
+        'code': code.trim().toUpperCase(),
+        'name': name.trim(),
+        'full_address': fullAddress.trim(),
+        'saudi_short_address': saudiShortAddress?.trim().isEmpty == true
+            ? null
+            : saudiShortAddress?.trim(),
+        'latitude': latitude,
+        'longitude': longitude,
+        'geofence_radius_m': geofenceRadiusM,
+        'timezone': timezone,
+        'working_hours': <String, dynamic>{},
+        'wifi_networks': <Map<String, dynamic>>[],
+      },
+    );
+    return AdminBranch.fromJson(response.data ?? <String, dynamic>{});
+  }
+
   Future<void> deleteBranch(AuthSession session, AdminBranch branch) async {
     await dio.delete<dynamic>(
       '/branches/${branch.id}?version=${branch.version}',
@@ -169,6 +201,42 @@ class OrganizationAdminApi {
     ).map(AdminShift.fromJson).toList(growable: false);
   }
 
+  Future<AdminShift> createShift(
+    AuthSession session, {
+    required String code,
+    required String name,
+    required String startTime,
+    required String endTime,
+    required DateTime effectiveFrom,
+    required List<int> workingDays,
+    int gracePeriodMinutes = 0,
+    int breakDurationMinutes = 0,
+    String locationPolicy = 'branch_required',
+  }) async {
+    final response = await dio.post<Map<String, dynamic>>(
+      '/shifts',
+      options: _options(session),
+      data: <String, dynamic>{
+        'code': code.trim().toUpperCase(),
+        'name': name.trim(),
+        'start_time': startTime,
+        'end_time': endTime,
+        'working_days': workingDays,
+        'grace_period_minutes': gracePeriodMinutes,
+        'break_duration_minutes': breakDurationMinutes,
+        'effective_from': _dateOnly(effectiveFrom),
+        'recurrence': <String, dynamic>{
+          'frequency': 'weekly',
+          'location_policy': locationPolicy,
+          'periods': <Map<String, String>>[
+            <String, String>{'start_time': startTime, 'end_time': endTime},
+          ],
+        },
+      },
+    );
+    return AdminShift.fromJson(response.data ?? <String, dynamic>{});
+  }
+
   Future<void> deleteShift(AuthSession session, AdminShift shift) async {
     await dio.delete<dynamic>(
       '/shifts/${shift.id}?version=${shift.version}',
@@ -176,6 +244,9 @@ class OrganizationAdminApi {
     );
   }
 }
+
+String _dateOnly(DateTime value) =>
+    '${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
 
 List<Map<String, dynamic>> _items(dynamic data) {
   if (data is Map<String, dynamic>) return _maps(data['items']);
