@@ -1,0 +1,95 @@
+name: Android signed release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: Android version name
+        required: true
+        default: '1.0.9'
+        type: string
+      version_code:
+        description: Unique Google Play version code (higher than previous releases)
+        required: true
+        default: '11'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          ref: develop
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          flutter-version: '3.44.7'
+          channel: stable
+          cache: true
+      - name: Validate release inputs
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          [[ "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Invalid version name'; exit 1; }
+          [[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,8}$ ]] || { echo 'Invalid version code'; exit 1; }
+      - name: Resolve Flutter dependencies
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter gen-l10n
+      - name: Restore signing and Firebase configuration
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          FIREBASE_B64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, pathlib
+          required = ('KEYSTORE_B64', 'FIREBASE_B64', 'STORE_PASSWORD', 'KEY_PASSWORD')
+          if not all(os.environ.get(k) for k in required):
+              raise SystemExit('Missing required signing or Firebase secrets')
+          keystore = base64.b64decode(''.join(os.environ['KEYSTORE_B64'].split()), validate=True)
+          firebase = base64.b64decode(''.join(os.environ['FIREBASE_B64'].split()), validate=True)
+          config = json.loads(firebase)
+          packages = [c['client_info']['android_client_info']['package_name'] for c in config['client']]
+          if 'com.jawadsites.haydar' not in packages:
+              raise SystemExit('Firebase package does not match the application')
+          def prop(value):
+              raw = value.encode('utf-16-be')
+              return ''.join('\\u%04x' % int.from_bytes(raw[i:i+2], 'big') for i in range(0, len(raw), 2))
+          os.umask(0o077)
+          pathlib.Path('android/upload-keystore.jks').write_bytes(keystore)
+          pathlib.Path('android/app/google-services.json').write_bytes(firebase)
+          pathlib.Path('android/key.properties').write_text(
+              'storeFile=upload-keystore.jks\nkeyAlias=upload\nstorePassword=' + prop(os.environ['STORE_PASSWORD'])
+              + '\nkeyPassword=' + prop(os.environ['KEY_PASSWORD']) + '\n', encoding='ascii')
+          PY
+      - name: Build signed Android App Bundle
+        env:
+          VERSION_NAME: ${{ inputs.version_name }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: flutter build appbundle --release --no-pub --build-name="$VERSION_NAME" --build-number="$VERSION_CODE"
+      - name: Remove temporary credentials
+        if: always()
+        run: rm -f android/upload-keystore.jks android/key.properties android/app/google-services.json
+      - name: Upload signed bundle
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hadir-android-${{ inputs.version_code }}
+          path: apps/mobile/build/app/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 3
