@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { authorizedApiFetch, getWebSession, logoutWithApi } from "@/lib/auth/server-session";
-import { branchAssignmentSchema, branchSchema, wifiNetworkSchema } from "@/lib/validation/branch-schema";
+import { branchAssignmentSchema, branchSchema, createBranchPayloadSchema, wifiNetworkSchema } from "@/lib/validation/branch-schema";
 import { invitationSchema } from "@/lib/validation/invitation-schema";
 import { companySettingsSchema, employeeProfileSchema } from "@/lib/validation/organization-schema";
 import { shiftAssignmentSchema, shiftSchema } from "@/lib/validation/shift-schema";
@@ -288,7 +288,12 @@ export async function createBranchAction(
   const response = await authorizedApiFetch("/branches", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...parsed.data, working_hours: {}, wifi_networks: wifiNetworksFromForm(formData) }),
+    // CreateBranchRequest rejects extra fields; is_active is set by the API.
+    body: JSON.stringify({
+      ...createBranchPayloadSchema.parse(parsed.data),
+      working_hours: {},
+      wifi_networks: wifiNetworksFromForm(formData),
+    }),
   });
   if (!response.ok) {
     const problem = await response.json().catch(() => ({})) as { detail?: string };

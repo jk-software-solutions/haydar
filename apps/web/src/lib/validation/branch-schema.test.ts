@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { branchSchema } from "./branch-schema";
+import { branchSchema, createBranchPayloadSchema } from "./branch-schema";
 
 describe("branch schema", () => {
   it("normalizes a valid manually located branch", () => {
@@ -31,5 +31,15 @@ describe("branch schema", () => {
       timezone: "Asia/Riyadh",
     });
     expect(result.success).toBe(false);
+  });
+
+  it("omits update-only fields from branch creation requests", () => {
+    const payload = createBranchPayloadSchema.parse({
+      code: "RUH", name: "Riyadh", saudi_short_address: null,
+      full_address: "King Fahd Road", latitude: 24.7, longitude: 46.6,
+      geofence_radius_m: 100, timezone: "Asia/Riyadh", is_active: false,
+    });
+    expect(payload).not.toHaveProperty("is_active");
+    expect(payload.code).toBe("RUH");
   });
 });

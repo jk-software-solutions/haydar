@@ -106,15 +106,15 @@ export function LocationMapPicker({
   );
   const tiles = useMemo<Tile[]>(() => {
     const tileCount = 2 ** zoom;
-    const centerTileX = Math.floor(centerPixels.x / TILE_SIZE);
-    const centerTileY = Math.floor(centerPixels.y / TILE_SIZE);
-    const horizontalTiles = Math.ceil(mapSize.width / TILE_SIZE / 2) + 2;
-    const verticalTiles = Math.ceil(mapSize.height / TILE_SIZE / 2) + 2;
+    const minX = Math.floor((centerPixels.x - mapSize.width / 2) / TILE_SIZE);
+    const maxX = Math.floor((centerPixels.x + mapSize.width / 2) / TILE_SIZE);
+    const minY = Math.floor((centerPixels.y - mapSize.height / 2) / TILE_SIZE);
+    const maxY = Math.floor((centerPixels.y + mapSize.height / 2) / TILE_SIZE);
     const offsetX = mapSize.width / 2 - centerPixels.x;
     const offsetY = mapSize.height / 2 - centerPixels.y;
     const output: Tile[] = [];
-    for (let x = centerTileX - horizontalTiles; x <= centerTileX + horizontalTiles; x += 1) {
-      for (let y = centerTileY - verticalTiles; y <= centerTileY + verticalTiles; y += 1) {
+    for (let x = minX; x <= maxX; x += 1) {
+      for (let y = minY; y <= maxY; y += 1) {
         if (y < 0 || y >= tileCount) continue;
         const wrappedX = ((x % tileCount) + tileCount) % tileCount;
         output.push({
@@ -384,9 +384,12 @@ export function LocationMapPicker({
         {message || (ar ? "اسحب الخريطة أو استخدم عجلة الماوس/الأزرار للتكبير." : "Drag the map or use the mouse wheel/buttons to zoom.")}
       </p>
       <small>
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+          © OpenStreetMap contributors
+        </a>{" · "}
         {ar
-          ? "خرائط © OpenStreetMap contributors · البحث عبر Nominatim"
-          : "Map data © OpenStreetMap contributors · Search by Nominatim"}
+          ? "البحث عبر Nominatim"
+          : "Search by Nominatim"}
       </small>
     </section>
   );

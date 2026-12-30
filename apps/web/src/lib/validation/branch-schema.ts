@@ -15,6 +15,8 @@ export const branchSchema = z.object({
   is_active: z.coerce.boolean(),
 });
 
+export const createBranchPayloadSchema = branchSchema.omit({ is_active: true });
+
 export const branchAssignmentSchema = z.object({
   membership_id: z.string().uuid(),
   branch_id: z.string().uuid(),

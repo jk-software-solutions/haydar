@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 
 import { updateShiftAction, type OrganizationActionState } from "./actions";
+import { ShiftTimeField } from "./shift-time-field";
 
 const initialState: OrganizationActionState = { message: "" };
 
@@ -47,10 +48,10 @@ export function ShiftEditForm({ locale, shift }: { locale: string; shift: Editab
         <input type="hidden" name="version" value={shift.version} />
         <label>{ar ? "رمز الوردية" : "Shift code"}<input name="code" defaultValue={shift.code} required /></label>
         <label>{ar ? "اسم الوردية" : "Shift name"}<input name="name" defaultValue={shift.name} required /></label>
-        <label>{ar ? "وقت البداية" : "Start time"}<input name="start_time" type="time" defaultValue={shift.start_time.slice(0, 5)} required /></label>
-        <label>{ar ? "وقت النهاية" : "End time"}<input name="end_time" type="time" defaultValue={shift.end_time.slice(0, 5)} required /></label>
-        <label>{ar ? "بداية الدوام الثاني (اختياري)" : "Second period start (optional)"}<input name="second_start_time" type="time" defaultValue={secondPeriod?.start_time?.slice(0, 5) ?? ""} /></label>
-        <label>{ar ? "نهاية الدوام الثاني (اختياري)" : "Second period end (optional)"}<input name="second_end_time" type="time" defaultValue={secondPeriod?.end_time?.slice(0, 5) ?? ""} /></label>
+        <ShiftTimeField locale={locale} name="start_time" label={ar ? "وقت البداية" : "Start time"} value={shift.start_time.slice(0, 5)} required />
+        <ShiftTimeField locale={locale} name="end_time" label={ar ? "وقت النهاية" : "End time"} value={shift.end_time.slice(0, 5)} required />
+        <ShiftTimeField locale={locale} name="second_start_time" label={ar ? "بداية الدوام الثاني (اختياري)" : "Second period start (optional)"} value={secondPeriod?.start_time?.slice(0, 5) ?? ""} />
+        <ShiftTimeField locale={locale} name="second_end_time" label={ar ? "نهاية الدوام الثاني (اختياري)" : "Second period end (optional)"} value={secondPeriod?.end_time?.slice(0, 5) ?? ""} />
         <label>
           {ar ? "سياسة الموقع" : "Location policy"}
           <select name="location_policy" defaultValue={locationPolicy}>

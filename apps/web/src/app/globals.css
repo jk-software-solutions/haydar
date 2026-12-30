@@ -1379,6 +1379,24 @@ textarea {
   gap: 5px;
 }
 
+.shift-time-field {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.shift-time-field label {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
 .branch-list {
   display: grid;
   padding: 0;
